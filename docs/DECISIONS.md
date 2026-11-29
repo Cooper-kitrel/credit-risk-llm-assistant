@@ -3,7 +3,7 @@
 Each entry records what was decided and why. Entries marked *(pending)* are confirmed in a later phase.
 
 ## D1. Problem framing and target
-- **Decision:** Binary classification on Lending Club loans issued 2007–2018. Only loans with a final outcome are kept: `Fully Paid` → repaid; `Charged Off` and `Default` → defaulted. The two "Does not meet the credit policy. Status: …" variants map the same way. Loans that are `Current`, `Late`, or `In Grace Period` are dropped, as are the summary/footer rows at the end of the raw file (they have no `loan_status`).
+- **Decision:** Binary classification on Lending Club loans issued 2007–2018 (2,260,701 raw rows). Only loans with a final outcome are kept: `Fully Paid` (1,076,751) and "Does not meet the credit policy. Status:Fully Paid" (1,988) → repaid; `Charged Off` (268,559), "Does not meet the credit policy. Status:Charged Off" (761) and `Default` (40) → defaulted. Dropped: `Current`, `Late (31-120 days)`, `In Grace Period`, `Late (16-30 days)` (912,569 total, outcome unknown) and 33 footer rows with no `loan_status`. Result: 1,348,099 completed loans with a 19.98% default rate (before the individual-applications filter in D19).
 - **Why:** Loans that are still open have no known outcome. Labeling them would add label noise and bias the model toward "repaid". The footer rows aren't loans.
 
 ## D2. Positive class and reported output
@@ -14,7 +14,7 @@ Each entry records what was decided and why. Entries marked *(pending)* are conf
 - **Decision:** Only features known on the application date are used, listed explicitly in `configs/config.yaml`. Any column not on the list is excluded by default.
 - **Why:** The dataset is a snapshot taken after loans finished, so many columns are consequences of the outcome (`total_pymnt`, `recoveries`, `last_pymnt_d`, `last_fico_*`, `out_prncp`, `hardship_*`, `settlement_*`). Including any of them gives an AUC near 0.99 that would not hold for new applicants. With ~150 columns, a blocklist risks missing one; an allowlist fails safe.
 - **Expected effect:** A realistic ROC-AUC of about 0.68–0.72. A much higher score would suggest leakage.
-
+- **Final allowlist:** required: `loan_amnt`, `term_months`, `annual_inc`, `fico_score`, `dti`, `purpose`; optional: `emp_length_years`, `home_ownership`, `revol_util`, `open_acc`, `delinq_2yrs`, `inq_last_6mths`, `pub_rec`, `credit_history_years`. Also excluded: `installment` (derived from `int_rate`), `funded_amnt_inv`, `initial_list_status` and `verification_status` (set after the application), free-text fields (`emp_title`, `desc`, `title`), and credit-bureau fields with heavy missingness before 2012 that users can't supply.
 ## D4. Lending Club's own risk outputs are excluded
 - **Decision:** `grade` and `sub_grade` are excluded. `int_rate` is excluded from the main feature set and tested in a separate experiment.
 - **Why:** These are outputs of Lending Club's own credit model. Using them would piggyback on that model rather than learning from borrower information, and a real applicant wouldn't know their sub-grade. The `int_rate` experiment measures how much it adds.
@@ -70,7 +70,14 @@ Each entry records what was decided and why. Entries marked *(pending)* are conf
 ## D17. LLM model choice
 - **Decision:** The LLM is `nvidia/Nemotron-3_5-Lightning` on Nebius Token Factory Serverless (Nebius's recommended replacement for the retired Llama 3.3 70B), set only via the `LLM_MODEL` environment variable. Selection criteria: reliable function calling/JSON output, non-reasoning (or reasoning that can be disabled) for low latency and parseable output, and low cost. The app checks at startup that the configured model is available. Extraction runs at `temperature=0`.
 - **Why:** The LLM only extracts features and explains results; the trained model produces the prediction, so a large frontier model isn't needed. Providers retire models: `meta-llama/Llama-3.3-70B-Instruct`, the model in the course-era examples, was removed from Nebius Serverless on Aug 31, 2026. Keeping the ID in config, plus a startup check, turns a future retirement into a one-line fix instead of a silent failure.
-
+- **Reasoning mode:** Nemotron 3.5 Lightning reasons by default, writing a "thinking process" before its answer. That uses up tokens and would break JSON parsing. Every call passes `extra_body={"chat_template_kwargs": {"enable_thinking": False}}`, which was tested on Nebius Serverless and returns a direct answer. As a backup, the parser removes any reasoning text before reading the JSON, and an interface test covers that case.
 ## D18. Distributing the trained model *(pending, decided in Phase 6)*
 - **Issue:** Model files can't be committed to Git, but the app and Docker image need the trained model.
 - **Options:** (a) track the model with DVC and rebuild it with `python -m src.train`; (b) a public DagsHub DVC remote so reviewers can `dvc pull` the data and the model.
+## D19. Individual applications only
+- **Decision:** Keep only rows where `application_type == "Individual"`.
+- **Why:** Joint applications depend on co-borrower fields (`dti_joint`, `annual_inc_joint`, `sec_app_*`) that the single-borrower chat interface doesn't collect. Mixing both types would leave those fields missing for most rows.
+
+## D20. Geographic features excluded (fairness)
+- **Decision:** `addr_state` and `zip_code` are not used, even though they're known at application time.
+- **Why:** Location can act as a proxy for protected characteristics. Using it in a credit model raises fair-lending concerns (redlining) under laws like the Equal Credit Opportunity Act. We accept a possible small loss of AUC in exchange for a model that would be defensible in a real lending setting.
