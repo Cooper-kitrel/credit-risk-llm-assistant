@@ -1,0 +1,11 @@
+.env
+.venv/
+.git/
+data/
+mlruns/
+mlartifacts/
+mlflow.db
+notebooks/
+__pycache__/
+.pytest_cache/
+*.pyc

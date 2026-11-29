@@ -1,0 +1,76 @@
+# Design Decisions Log
+
+Each entry records what was decided and why. Entries marked *(pending)* are confirmed in a later phase.
+
+## D1. Problem framing and target
+- **Decision:** Binary classification on Lending Club loans issued 2007–2018. Only loans with a final outcome are kept: `Fully Paid` → repaid; `Charged Off` and `Default` → defaulted. The two "Does not meet the credit policy. Status: …" variants map the same way. Loans that are `Current`, `Late`, or `In Grace Period` are dropped, as are the summary/footer rows at the end of the raw file (they have no `loan_status`).
+- **Why:** Loans that are still open have no known outcome. Labeling them would add label noise and bias the model toward "repaid". The footer rows aren't loans.
+
+## D2. Positive class and reported output
+- **Decision:** The model predicts `default = 1`. The app reports P(repaid) = 1 − P(default).
+- **Why:** Default is the minority class (~20%) and the costly event. Precision, recall and F1 mean the most when measured on it. The user-facing question is "will this loan be repaid?", so the app reports the complement.
+
+## D3. Feature allowlist (leakage prevention)
+- **Decision:** Only features known on the application date are used, listed explicitly in `configs/config.yaml`. Any column not on the list is excluded by default.
+- **Why:** The dataset is a snapshot taken after loans finished, so many columns are consequences of the outcome (`total_pymnt`, `recoveries`, `last_pymnt_d`, `last_fico_*`, `out_prncp`, `hardship_*`, `settlement_*`). Including any of them gives an AUC near 0.99 that would not hold for new applicants. With ~150 columns, a blocklist risks missing one; an allowlist fails safe.
+- **Expected effect:** A realistic ROC-AUC of about 0.68–0.72. A much higher score would suggest leakage.
+
+## D4. Lending Club's own risk outputs are excluded
+- **Decision:** `grade` and `sub_grade` are excluded. `int_rate` is excluded from the main feature set and tested in a separate experiment.
+- **Why:** These are outputs of Lending Club's own credit model. Using them would piggyback on that model rather than learning from borrower information, and a real applicant wouldn't know their sub-grade. The `int_rate` experiment measures how much it adds.
+
+## D5. Issue date
+- **Decision:** `issue_d` is never a model feature. It is used only for EDA (default rate by year) and an out-of-time robustness check: train on 36-month loans issued 2012–2014, test on 2015.
+- **Why:** A date isn't a borrower attribute, and future applications fall outside the training date range. The out-of-time test isn't the primary split because of maturity bias: loans issued in 2016–2018 that had already finished are skewed toward early payoffs and early defaults.
+
+## D6. Data split
+- **Decision:** Duplicate loan `id`s are removed. The data is then split into stratified 60/20/20 train/validation/test sets with a fixed seed from the config. All imputers, encoders and scalers are fit on train only, inside an sklearn `Pipeline` that is saved together with the model.
+- **Why:** Fitting any transform on val or test data leaks their statistics into training. Saving the pipeline means inference uses exactly the transforms learned from train.
+
+## D7. Model selection protocol
+- **Decision:** Hyperparameters, decision threshold, calibration and model choice are decided using validation metrics only (primary: `val_roc_auc`). Test metrics are logged for every run for reporting, but never used to make a decision.
+- **Why:** If the test set influences choices, it is no longer an unbiased estimate of performance.
+
+## D8. Class imbalance
+- **Decision:** Class weights (`class_weight="balanced"`; XGBoost `scale_pos_weight` = negatives/positives computed on train), stratified splits, imbalance-aware metrics (ROC-AUC, PR-AUC, precision/recall/F1 on the default class), a decision threshold tuned on validation, and calibration checks (Brier score, log loss). No SMOTE or other resampling.
+- **Why:** There are ~260k real defaults, so synthetic samples add little. SMOTE handles mixed categorical data poorly, distorts probabilities, and is a common source of leakage. Class weighting has a similar effect to oversampling without growing the dataset. Weighting can inflate predicted probabilities, so calibration is checked, and a sigmoid calibrator fit on validation data is added if needed.
+
+## D9. Compute and memory
+- **Decision:** The CSV is read in chunks, keeping only the allowlisted columns, with `float32` and `category` dtypes. It is filtered to completed loans and cached as Parquet in `data/processed/`. A stratified sample (`sample_size` in the config, default 300k) is taken before the split.
+- **Why:** The raw file has ~2.26M rows × ~150 columns. Loading it whole would use several GB of RAM, and parsing the CSV takes over a minute per load. Every run uses the same sample so comparisons are fair. *(pending: learning-curve check that the sample size costs little AUC)*
+
+## D10. Experiment grid
+- **Decision:** 10 MLflow runs: logistic regression ×2, random forest ×2, XGBoost ×3 (including weighted vs. unweighted), best config + `int_rate`, core-features-only, and an MLP neural network.
+- **Why:** The grid covers three algorithm families plus a neural network, regularization strength, the effect of class weighting, and two feature-set comparisons. The configurations differ in meaningful ways, not just random seeds.
+
+## D11. Neural network implementation
+- **Decision:** sklearn `MLPClassifier` instead of Keras.
+- **Why:** It is a real feedforward network without TensorFlow's ~500 MB footprint in the environment and Docker image. Limitation: it doesn't support class weights, so it relies on threshold tuning alone. That is itself a useful comparison.
+
+## D12. User input design
+- **Decision:** Required inputs: loan amount, term, annual income, credit score, monthly debt payments (excluding mortgage) or DTI, and purpose. All other features are optional and imputed with training-set statistics; the app tells the user which values were assumed. If a required input is missing, the app asks a follow-up question instead of predicting.
+- **Why:** Users need to be able to describe their situation in a sentence or two. The core-features experiment (D10) measures how much accuracy that simplicity costs.
+
+## D13. LLM provider and secrets
+- **Decision:** Nebius Token Factory (formerly Nebius AI Studio) through its OpenAI-compatible API. The key, base URL and model name are read from environment variables loaded from `.env` with `python-dotenv`. `.env` is excluded by `.gitignore` and `.dockerignore`; `.env.example` (placeholders only) is committed. If the key is missing or still the placeholder, the app stops with a clear error. The key is never printed, logged, displayed, or logged to MLflow. In Docker, it is passed at run time with `--env-file`, never baked into the image.
+- **Why:** It is the course provider, and keeping secrets out of the source code is a project requirement. Failing fast on a missing key gives a clear error instead of a confusing 401 later.
+
+## D14. Dependencies
+- **Decision:** Runtime dependencies are pinned in `requirements.txt`; dev-only tools (DVC, Kaggle CLI, Jupyter, plotting) are in `requirements-dev.txt`. The file is written by hand, not with `pip freeze`. Python 3.12 is used locally and in Docker (3.14 is too new for the pinned packages to have prebuilt wheels).
+- **Why:** On Windows, `pip freeze` captures Windows-only packages that break a Linux Docker build, and keeping dev tools out keeps the image small. Matching Python versions locally and in Docker avoids "builds on my machine only" problems.
+
+## D15. Data versioning
+- **Decision:** The raw file is tracked with DVC: the pointer file is committed to Git and the data is pushed to a local DVC remote. Processed data and models are regenerated by scripts.
+- **Why:** Data and model files are kept out of Git, as required. Reviewers can't access the local remote, so the README gives Kaggle download steps.
+
+## D16. Testing strategy
+- **Decision:** Tests use a small synthetic fixture dataset, and the LLM client is mocked in the interface tests.
+- **Why:** `pytest tests/ -v` should pass in seconds on any machine, without the 1.6 GB dataset or an API key.
+
+## D17. LLM model choice
+- **Decision:** The LLM is `nvidia/Nemotron-3_5-Lightning` on Nebius Token Factory Serverless (Nebius's recommended replacement for the retired Llama 3.3 70B), set only via the `LLM_MODEL` environment variable. Selection criteria: reliable function calling/JSON output, non-reasoning (or reasoning that can be disabled) for low latency and parseable output, and low cost. The app checks at startup that the configured model is available. Extraction runs at `temperature=0`.
+- **Why:** The LLM only extracts features and explains results; the trained model produces the prediction, so a large frontier model isn't needed. Providers retire models: `meta-llama/Llama-3.3-70B-Instruct`, the model in the course-era examples, was removed from Nebius Serverless on Aug 31, 2026. Keeping the ID in config, plus a startup check, turns a future retirement into a one-line fix instead of a silent failure.
+
+## D18. Distributing the trained model *(pending, decided in Phase 6)*
+- **Issue:** Model files can't be committed to Git, but the app and Docker image need the trained model.
+- **Options:** (a) track the model with DVC and rebuild it with `python -m src.train`; (b) a public DagsHub DVC remote so reviewers can `dvc pull` the data and the model.
