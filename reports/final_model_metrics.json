@@ -1,0 +1,56 @@
+{
+  "model_name": "xgb_deep_unweighted_es",
+  "mlflow_run_id": "64a83fd22a824b90b445aa0477e4dcfc",
+  "decision_threshold": 0.2044,
+  "calibration": {
+    "applied": false,
+    "method": null,
+    "val_ece_before": 0.0037,
+    "val_ece_after": 0.0037
+  },
+  "validation_metrics": {
+    "roc_auc": 0.6967,
+    "pr_auc": 0.3628,
+    "brier": 0.1462,
+    "log_loss": 0.4586,
+    "ece": 0.0037,
+    "mean_predicted_pd": 0.1981,
+    "observed_default_rate": 0.1989,
+    "precision": 0.3134,
+    "recall": 0.6242,
+    "f1": 0.4173,
+    "accuracy": 0.6533,
+    "tn": 31748.0,
+    "fp": 16318.0,
+    "fn": 4485.0,
+    "tp": 7449.0
+  },
+  "test_metrics": {
+    "roc_auc": 0.6954,
+    "pr_auc": 0.3565,
+    "brier": 0.1466,
+    "log_loss": 0.4593,
+    "ece": 0.0043,
+    "mean_predicted_pd": 0.198,
+    "observed_default_rate": 0.1989,
+    "precision": 0.3109,
+    "recall": 0.6185,
+    "f1": 0.4138,
+    "accuracy": 0.6515,
+    "tn": 31709.0,
+    "fp": 16357.0,
+    "fn": 4553.0,
+    "tp": 7381.0
+  },
+  "out_of_time": {
+    "oot_train_years": "2012-2014",
+    "oot_test_year": 2015,
+    "oot_term_months": 36,
+    "oot_train_rows": 180000,
+    "oot_in_time_roc_auc": 0.6608,
+    "oot_out_of_time_roc_auc": 0.66,
+    "oot_auc_drop": 0.0008,
+    "oot_in_time_default_rate": 0.1328,
+    "oot_out_of_time_default_rate": 0.1482
+  }
+}

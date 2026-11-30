@@ -1,0 +1,5 @@
+outs:
+- md5: df75b706008d6c30fe40f926574bbf13
+  size: 1383760
+  hash: md5
+  path: credit_risk_model.joblib

@@ -175,3 +175,31 @@ llm:
   enable_thinking: false       # D17: Nemotron reasons by default
   max_tokens_extract: 400
   max_tokens_explain: 600
+
+# ------------------------------------------------------------
+# Model selection (D22) and finalization
+# ------------------------------------------------------------
+selection:
+  eligible_feature_sets: [full, core]   # int_rate run is a measurement, not a candidate (D4)
+  auc_tie_tolerance: 0.002              # ~1 standard error of AUC at 60k validation rows
+  tie_breaker: val_brier                # lower is better; the app reports a probability
+
+reports:
+  comparison_csv: reports/experiment_comparison.csv
+  comparison_md: reports/experiment_comparison.md
+  selection_json: reports/model_selection.json
+  final_metrics_json: reports/final_model_metrics.json
+  final_plot: reports/figures/07_final_model_test.png
+
+finalize:
+  calibration_ece_threshold: 0.02       # calibrate on validation only if ECE exceeds this
+  calibration_method: sigmoid           # monotonic: ROC-AUC unchanged
+  model_path: models/credit_risk_model.joblib
+  metadata_path: models/model_metadata.json
+  registered_model_name: credit-risk-model
+  out_of_time:                          # robustness check (D5); never uses the test split
+    term_months: 36
+    train_years: [2012, 2014]
+    test_year: 2015
+    train_rows: 180000
+    test_rows: 60000

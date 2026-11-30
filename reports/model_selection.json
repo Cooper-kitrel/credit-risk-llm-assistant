@@ -1,0 +1,42 @@
+{
+  "selected_run_name": "xgb_deep_unweighted_es",
+  "selected_run_id": "64a83fd22a824b90b445aa0477e4dcfc",
+  "selected_model_type": "xgboost",
+  "selected_feature_set": "full",
+  "selected_val_roc_auc": 0.6967,
+  "selected_val_brier": 0.1462,
+  "rule": {
+    "eligible_feature_sets": [
+      "full",
+      "core"
+    ],
+    "auc_tie_tolerance": 0.002,
+    "tie_breaker": "val_brier"
+  },
+  "best_eligible_val_roc_auc": 0.6968,
+  "tied_candidates": [
+    {
+      "run_name": "xgb_deep_weighted_es",
+      "val_roc_auc": 0.6968,
+      "val_brier": 0.2158
+    },
+    {
+      "run_name": "xgb_deep_unweighted_es",
+      "val_roc_auc": 0.6967,
+      "val_brier": 0.1462
+    },
+    {
+      "run_name": "xgb_shallow_weighted",
+      "val_roc_auc": 0.6962,
+      "val_brier": 0.2181
+    }
+  ],
+  "excluded_runs": [
+    {
+      "run_name": "xgb_deep_weighted_es_int_rate",
+      "feature_set": "full_plus_int_rate",
+      "val_roc_auc": 0.712,
+      "reason": "feature set not eligible for the app (measurement run)"
+    }
+  ]
+}
