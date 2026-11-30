@@ -1,13 +1,17 @@
 """Data cleaning and feature engineering for the Lending Club credit risk model.
 
-Part 1 (this stage): build a clean, compact Parquet file from the raw CSV.
+Part 1: build a clean, compact Parquet file from the raw CSV.
     python -m src.preprocess --config configs/config.yaml
 
 Everything in Part 1 is a deterministic, row-by-row transformation (parsing
 strings, fixed mappings, sanity rules). Nothing is learned from the data, so
 applying it before the train/val/test split cannot leak information.
-Anything that IS learned from data (imputation values, scaling, encoding
-categories) happens later, inside an sklearn Pipeline fit on train only (D6).
+
+Part 2: split and sample (get_splits) and the learned preprocessing pipeline
+(build_preprocessor). The split happens FIRST, on the full clean dataset, and
+sampling happens inside each split, so test rows are never seen by EDA, the
+learning curve, or training. Anything learned from data (imputation values,
+scaling, one-hot categories) lives in the pipeline and is fit on train only (D6).
 """
 
 from __future__ import annotations
@@ -16,8 +20,14 @@ import argparse
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = PROJECT_ROOT / "configs" / "config.yaml"
@@ -217,6 +227,132 @@ def build_clean_dataset(cfg: dict) -> pd.DataFrame:
     print(json.dumps(summary, indent=2))
     print(f"Saved {len(df):,} rows to {out_path}")
     return df
+
+
+# ============================================================================
+# Part 2: split, sample, and the learned preprocessing pipeline
+# ============================================================================
+def load_clean_data(cfg: dict) -> pd.DataFrame:
+    """Load the Parquet file written by Part 1."""
+    path = resolve_path(cfg["data"]["processed_path"])
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} not found. Run `python -m src.preprocess` first.")
+    return pd.read_parquet(path)
+
+
+def split_data(df: pd.DataFrame, cfg: dict) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Stratified train/val/test split of the FULL clean dataset (60/20/20 by default)."""
+    target = cfg["target"]["name"]
+    seed = cfg["project"]["random_state"]
+    test_size = cfg["split"]["test_size"]
+    val_size = cfg["split"]["val_size"]
+
+    train_val, test = train_test_split(
+        df, test_size=test_size, stratify=df[target], random_state=seed
+    )
+    # val_size is a fraction of the whole dataset, so rescale it for the remainder
+    train, val = train_test_split(
+        train_val, test_size=val_size / (1 - test_size),
+        stratify=train_val[target], random_state=seed,
+    )
+    return train, val, test
+
+
+def stratified_sample(df: pd.DataFrame, n: int, target: str, seed: int) -> pd.DataFrame:
+    """Return a stratified random sample of n rows (or df unchanged if n >= len(df))."""
+    if n >= len(df):
+        return df
+    sample, _ = train_test_split(
+        df, train_size=n, stratify=df[target], random_state=seed)
+    return sample
+
+
+def get_splits(cfg: dict, df: pd.DataFrame | None = None, sample: bool = True) -> dict:
+    """Split first, then (optionally) sample within each split.
+
+    With sample=True, each split is downsampled so the total is sampling.sample_size
+    while keeping the 60/20/20 proportions and the default rate.
+    Returns {"train": ..., "val": ..., "test": ...}.
+    """
+    df = load_clean_data(cfg) if df is None else df
+    target = cfg["target"]["name"]
+    seed = cfg["project"]["random_state"]
+    train, val, test = split_data(df, cfg)
+
+    if sample and cfg["sampling"].get("sample_size"):
+        total = cfg["sampling"]["sample_size"]
+        n_test = round(total * cfg["split"]["test_size"])
+        n_val = round(total * cfg["split"]["val_size"])
+        n_train = total - n_test - n_val
+        train = stratified_sample(train, n_train, target, seed)
+        val = stratified_sample(val, n_val, target, seed)
+        test = stratified_sample(test, n_test, target, seed)
+
+    splits = {"train": train, "val": val, "test": test}
+    assert_no_overlap(splits)
+    return {k: v.reset_index(drop=True) for k, v in splits.items()}
+
+
+def assert_no_overlap(splits: dict) -> None:
+    """Fail loudly if any loan id appears in more than one split."""
+    names = list(splits)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            shared = set(splits[a]["id"]) & set(splits[b]["id"])
+            if shared:
+                raise AssertionError(
+                    f"{len(shared)} loan ids appear in both {a} and {b}")
+
+
+def feature_columns(cfg: dict, feature_set: str = "full") -> tuple[list[str], list[str]]:
+    """Return (numeric, categorical) column lists for a named feature set."""
+    features = cfg["features"]["feature_sets"][feature_set]
+    categorical = [f for f in features if f in cfg["features"]["categorical"]]
+    numeric = [f for f in features if f not in categorical]
+    return numeric, categorical
+
+
+def _to_object(X):
+    """Convert categoricals to plain strings (sklearn imputers don't accept pandas 'category')."""
+    return X.astype("object").where(X.notna(), np.nan)
+
+
+def build_preprocessor(cfg: dict, feature_set: str = "full") -> ColumnTransformer:
+    """Unfitted ColumnTransformer. Fit it on the training split only.
+
+    - log1p columns: median impute -> log1p -> standardize
+    - other numeric: median impute -> standardize
+      (no missing-value indicators: in the app, "missing" means the user didn't
+      mention a field, which is not the same signal as leaving it blank on a
+      Lending Club application, so the model must not learn from missingness)
+    - categorical:   most-frequent impute -> one-hot (unknown categories ignored)
+    """
+    numeric, categorical = feature_columns(cfg, feature_set)
+    log_cols = [c for c in cfg["features"]["log_transform"] if c in numeric]
+    plain_numeric = [c for c in numeric if c not in log_cols]
+
+    transformers = []
+    if log_cols:
+        transformers.append(("log_num", Pipeline([
+            ("impute", SimpleImputer(strategy="median")),
+            ("log1p", FunctionTransformer(np.log1p, feature_names_out="one-to-one")),
+            ("scale", StandardScaler()),
+        ]), log_cols))
+    if plain_numeric:
+        transformers.append(("num", Pipeline([
+            ("impute", SimpleImputer(strategy="median")),
+            ("scale", StandardScaler()),
+        ]), plain_numeric))
+    if categorical:
+        transformers.append(("cat", Pipeline([
+            ("to_object", FunctionTransformer(
+                _to_object, feature_names_out="one-to-one")),
+            ("impute", SimpleImputer(strategy="most_frequent")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+        ]), categorical))
+
+    return ColumnTransformer(transformers, remainder="drop", verbose_feature_names_out=False)
 
 
 def main() -> None:
