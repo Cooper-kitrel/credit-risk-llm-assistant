@@ -1,0 +1,177 @@
+# ============================================================
+# Credit Risk LLM Assistant - project configuration
+# All training settings live here; no hyperparameters are hardcoded
+# in src/. Decision IDs (D#) refer to docs/DECISIONS.md.
+# ============================================================
+
+project:
+  random_state: 42
+
+data:
+  raw_path: data/raw/accepted_2007_to_2018Q4.csv.gz
+  processed_path: data/processed/loans_clean.parquet
+  summary_path: reports/data_summary.json
+  chunksize: 200000            # rows per chunk when reading the raw CSV (D9)
+  application_type: Individual # D19
+  # Raw columns read from the CSV. Everything else is never loaded (D3).
+  raw_columns:
+    - id
+    - loan_status
+    - application_type
+    - issue_d                  # EDA / out-of-time check / credit history only, never a feature (D5)
+    - loan_amnt
+    - term
+    - annual_inc
+    - fico_range_low
+    - fico_range_high
+    - dti
+    - purpose
+    - emp_length
+    - home_ownership
+    - revol_util
+    - open_acc
+    - delinq_2yrs
+    - inq_last_6mths
+    - pub_rec
+    - earliest_cr_line
+    - int_rate                 # feature-set experiment only (D4)
+
+target:
+  source_column: loan_status
+  name: default                # 1 = defaulted, 0 = repaid (D2)
+  positive_statuses:
+    - "Charged Off"
+    - "Default"
+    - "Does not meet the credit policy. Status:Charged Off"
+  negative_statuses:
+    - "Fully Paid"
+    - "Does not meet the credit policy. Status:Fully Paid"
+
+cleaning:
+  # Row-level sanity rules. Out-of-range values become NaN and are imputed
+  # later inside the train-fitted pipeline, so no rows are dropped for them.
+  dti_valid_range: [0, 100]          # percent; negatives are data errors, >100 treated as errors (confirm in EDA)
+  annual_inc_min_valid: 1            # zero or negative income -> NaN
+  home_ownership_other: [ANY, NONE, OTHER]
+
+features:
+  numeric:
+    - loan_amnt
+    - term_months
+    - annual_inc
+    - fico_score
+    - dti
+    - emp_length_years
+    - revol_util
+    - open_acc
+    - delinq_2yrs
+    - inq_last_6mths
+    - pub_rec
+    - credit_history_years
+  categorical:
+    - purpose
+    - home_ownership
+  log_transform:               # stateless log1p for heavy right skew (no fitting, no leakage)
+    - annual_inc
+  required_for_prediction:     # the app asks for these before predicting (D12)
+    - loan_amnt
+    - term_months
+    - annual_inc
+    - fico_score
+    - dti
+    - purpose
+  feature_sets:                # used by experiments below
+    full: [loan_amnt, term_months, annual_inc, fico_score, dti, emp_length_years,
+           revol_util, open_acc, delinq_2yrs, inq_last_6mths, pub_rec,
+           credit_history_years, purpose, home_ownership]
+    core: [loan_amnt, term_months, annual_inc, fico_score, dti, purpose]
+    full_plus_int_rate: [loan_amnt, term_months, annual_inc, fico_score, dti, emp_length_years,
+                         revol_util, open_acc, delinq_2yrs, inq_last_6mths, pub_rec,
+                         credit_history_years, purpose, home_ownership, int_rate]
+
+sampling:
+  sample_size: 300000          # stratified sample before splitting (D9); confirmed by learning curve
+
+split:                         # stratified 60/20/20 (D6)
+  test_size: 0.20              # fraction of the sampled data
+  val_size: 0.20               # fraction of the sampled data
+
+evaluation:
+  selection_metric: val_roc_auc     # model choice uses validation only (D7)
+  threshold_metric: f1              # decision threshold tuned on validation (D8)
+
+mlflow:
+  tracking_uri: sqlite:///mlflow.db
+  experiment_name: credit-risk-lending-club
+
+# Experiment grid (D10). Each entry becomes one MLflow run.
+# scale_pos_weight: auto = (#repaid / #defaulted) computed on the training split.
+experiments:
+  - name: logreg_baseline
+    model: logistic_regression
+    feature_set: full
+    params: {C: 1.0, class_weight: null, max_iter: 1000}
+
+  - name: logreg_strong_l2_balanced
+    model: logistic_regression
+    feature_set: full
+    params: {C: 0.1, class_weight: balanced, max_iter: 1000}
+
+  - name: rf_shallow_balanced
+    model: random_forest
+    feature_set: full
+    params: {n_estimators: 200, max_depth: 10, min_samples_leaf: 20,
+             max_samples: 0.5, class_weight: balanced, n_jobs: -1}
+
+  - name: rf_leafreg_balanced_subsample
+    model: random_forest
+    feature_set: full
+    params: {n_estimators: 300, max_depth: null, min_samples_leaf: 50,
+             max_samples: 0.5, class_weight: balanced_subsample, n_jobs: -1}
+
+  - name: xgb_shallow_weighted
+    model: xgboost
+    feature_set: full
+    params: {max_depth: 4, learning_rate: 0.1, n_estimators: 300, subsample: 0.8,
+             colsample_bytree: 0.8, scale_pos_weight: auto, tree_method: hist, n_jobs: -1}
+
+  - name: xgb_deep_weighted_es
+    model: xgboost
+    feature_set: full
+    params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
+             subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: auto,
+             tree_method: hist, n_jobs: -1}
+
+  - name: xgb_deep_unweighted_es
+    model: xgboost
+    feature_set: full
+    params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
+             subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: 1,
+             tree_method: hist, n_jobs: -1}
+
+  - name: xgb_deep_weighted_es_int_rate
+    model: xgboost
+    feature_set: full_plus_int_rate
+    params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
+             subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: auto,
+             tree_method: hist, n_jobs: -1}
+
+  - name: xgb_deep_weighted_es_core
+    model: xgboost
+    feature_set: core
+    params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
+             subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: auto,
+             tree_method: hist, n_jobs: -1}
+
+  - name: mlp_64_32
+    model: mlp
+    feature_set: full
+    params: {hidden_layer_sizes: [64, 32], alpha: 0.0001, learning_rate_init: 0.001,
+             batch_size: 512, max_iter: 200, early_stopping: true}
+
+llm:
+  temperature_extract: 0.0
+  temperature_explain: 0.3
+  enable_thinking: false       # D17: Nemotron reasons by default
+  max_tokens_extract: 400
+  max_tokens_explain: 600

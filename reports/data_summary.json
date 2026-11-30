@@ -1,0 +1,23 @@
+{
+  "raw_rows": 2260701,
+  "rows_after_target_and_individual_filter": 1322293,
+  "duplicate_ids_removed": 0,
+  "final_rows": 1322293,
+  "default_rate": 0.1989,
+  "issue_date_range": [
+    "2007-06-01",
+    "2018-12-01"
+  ],
+  "missing_share_by_column": {
+    "annual_inc": 0.0,
+    "dti": 0.0,
+    "emp_length_years": 0.0566,
+    "revol_util": 0.0006,
+    "open_acc": 0.0,
+    "delinq_2yrs": 0.0,
+    "inq_last_6mths": 0.0,
+    "pub_rec": 0.0,
+    "credit_history_years": 0.0
+  },
+  "processed_path": "data/processed/loans_clean.parquet"
+}

@@ -77,7 +77,7 @@ Each entry records what was decided and why. Entries marked *(pending)* are conf
 ## D19. Individual applications only
 - **Decision:** Keep only rows where `application_type == "Individual"`.
 - **Why:** Joint applications depend on co-borrower fields (`dti_joint`, `annual_inc_joint`, `sec_app_*`) that the single-borrower chat interface doesn't collect. Mixing both types would leave those fields missing for most rows.
-
+- **Effect:** Removed 25,806 joint applications (1.9% of completed loans). Final clean dataset: 1,322,293 loans, 19.89% default rate, issued Jun 2007 – Dec 2018. No duplicate IDs. Missing values: `emp_length_years` 5.7%, `revol_util` 0.06%, all others under 0.01% (see `reports/data_summary.json`).
 ## D20. Geographic features excluded (fairness)
 - **Decision:** `addr_state` and `zip_code` are not used, even though they're known at application time.
 - **Why:** Location can act as a proxy for protected characteristics. Using it in a credit model raises fair-lending concerns (redlining) under laws like the Equal Credit Opportunity Act. We accept a possible small loss of AUC in exchange for a model that would be defensible in a real lending setting.
