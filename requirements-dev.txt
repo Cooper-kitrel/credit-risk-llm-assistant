@@ -1,7 +1,6 @@
 -r requirements.txt
 dvc==3.58.0
+pathspec==0.12.1  # dvc 3.58 imports a private name removed in newer pathspec
 kaggle==1.6.17
 ipykernel==6.29.5
-matplotlib==3.9.3
 seaborn==0.13.2
-pathspec==0.12.1  # dvc 3.58 imports a private name removed in newer pathspec
