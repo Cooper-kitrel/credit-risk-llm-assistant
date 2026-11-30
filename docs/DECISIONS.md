@@ -24,7 +24,7 @@ Each entry records what was decided and why. Entries marked *(pending)* are conf
 - **Why:** A date isn't a borrower attribute, and future applications fall outside the training date range. The out-of-time test isn't the primary split because of maturity bias: loans issued in 2016–2018 that had already finished are skewed toward early payoffs and early defaults.
 
 ## D6. Data split
-- **Decision:** Duplicate loan `id`s are removed. The data is then split into stratified 60/20/20 train/validation/test sets with a fixed seed from the config. All imputers, encoders and scalers are fit on train only, inside an sklearn `Pipeline` that is saved together with the model.
+- **Decision:** Duplicate loan `id`s are removed. The **full** clean dataset is split into stratified 60/20/20 train/validation/test sets with a fixed seed, and **then** each split is downsampled (D9). All EDA uses the training split only, and the learning curve trains on training data and scores on validation. All imputers, encoders and scalers are fit on train only, inside an sklearn `Pipeline` saved with the model. An overlap check fails loudly if any loan id appears in two splits.
 - **Why:** Fitting any transform on val or test data leaks their statistics into training. Saving the pipeline means inference uses exactly the transforms learned from train.
 
 ## D7. Model selection protocol
@@ -37,7 +37,8 @@ Each entry records what was decided and why. Entries marked *(pending)* are conf
 
 ## D9. Compute and memory
 - **Decision:** The CSV is read in chunks, keeping only the allowlisted columns, with `float32` and `category` dtypes. It is filtered to completed loans and cached as Parquet in `data/processed/`. A stratified sample (`sample_size` in the config, default 300k) is taken before the split.
-- **Why:** The raw file has ~2.26M rows × ~150 columns. Loading it whole would use several GB of RAM, and parsing the CSV takes over a minute per load. Every run uses the same sample so comparisons are fair. *(pending: learning-curve check that the sample size costs little AUC)*
+- **Why:** The raw file has ~2.26M rows × ~150 columns. Loading it whole would use several GB of RAM, and parsing the CSV takes over a minute per load. Every run uses the same sample so comparisons are fair. 
+- **Learning curve (training split → validation):** ROC-AUC 0.6672 (10k rows), 0.6904 (50k), 0.6972 (100k), **0.6988 (180k, chosen)**, 0.7010 (400k), 0.7023 (793k, all). The chosen size gives up 0.0035 AUC for ~4.4x less training data per run, a good trade across 10 experiments. Figure: `reports/figures/06_learning_curve.png`.
 
 ## D10. Experiment grid
 - **Decision:** 10 MLflow runs: logistic regression ×2, random forest ×2, XGBoost ×3 (including weighted vs. unweighted), best config + `int_rate`, core-features-only, and an MLP neural network.
@@ -50,6 +51,7 @@ Each entry records what was decided and why. Entries marked *(pending)* are conf
 ## D12. User input design
 - **Decision:** Required inputs: loan amount, term, annual income, credit score, monthly debt payments (excluding mortgage) or DTI, and purpose. All other features are optional and imputed with training-set statistics; the app tells the user which values were assumed. If a required input is missing, the app asks a follow-up question instead of predicting.
 - **Why:** Users need to be able to describe their situation in a sentence or two. The core-features experiment (D10) measures how much accuracy that simplicity costs.
+- **No missing-value indicators:** In Lending Club data, a blank field (e.g. employment length) can itself signal risk. In the app, a missing value usually means the user didn't mention it. Learning from missingness would penalize users for what they left out of a chat message, so missing values are only median-imputed.
 
 ## D13. LLM provider and secrets
 - **Decision:** Nebius Token Factory (formerly Nebius AI Studio) through its OpenAI-compatible API. The key, base URL and model name are read from environment variables loaded from `.env` with `python-dotenv`. `.env` is excluded by `.gitignore` and `.dockerignore`; `.env.example` (placeholders only) is committed. If the key is missing or still the placeholder, the app stops with a clear error. The key is never printed, logged, displayed, or logged to MLflow. In Docker, it is passed at run time with `--env-file`, never baked into the image.
@@ -81,3 +83,6 @@ Each entry records what was decided and why. Entries marked *(pending)* are conf
 ## D20. Geographic features excluded (fairness)
 - **Decision:** `addr_state` and `zip_code` are not used, even though they're known at application time.
 - **Why:** Location can act as a proxy for protected characteristics. Using it in a credit model raises fair-lending concerns (redlining) under laws like the Equal Credit Opportunity Act. We accept a possible small loss of AUC in exchange for a model that would be defensible in a real lending setting.
+## D21. Outliers kept
+- **Decision:** No clipping or removal of extreme but plausible values (e.g. `revol_util` up to 892%, `pub_rec` up to 54, `annual_inc` up to $11M). `annual_inc` is log-transformed (D-features). Only impossible values (negative or >100% DTI, zero income) are set to missing.
+- **Why:** These are rare, plausible values (utilization can exceed 100% when a credit limit is cut). Tree models are unaffected by outliers, and standardization limits their effect on logistic regression and the MLP. The app validates user inputs against training ranges, so these extremes can't come from users.
