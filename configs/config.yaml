@@ -171,7 +171,7 @@ experiments:
 
 llm:
   temperature_extract: 0.0
-  temperature_explain: 0.3
+  temperature_explain: 0.2
   enable_thinking: false       # D17: Nemotron reasons by default
   max_tokens_extract: 400
   max_tokens_explain: 600
