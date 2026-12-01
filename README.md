@@ -49,8 +49,8 @@ This project uses a dataset that is **not** on the course's suggested list:
 
 Key data decisions:
 - **Only completed loans.** `Current`, `Late`, and `In Grace Period` loans have no known outcome and are dropped (D1).
-- **Application-time features only (allowlist).** Columns recorded after the loan was issued (payments, recoveries, the latest FICO pull, hardship/settlement fields) would leak the outcome and inflate ROC-AUC to ~0.99, so only 14 features known when someone applies are used (D3). Lending Club's own `grade`/`sub_grade` are excluded and `int_rate` is tested separately (D4). Geographic fields are excluded for fair-lending reasons (D20).
-- **Leakage-safe splitting.** The full dataset is split **60/20/20 (train/validation/test, stratified) before anything else**, and a 300k-row sample is drawn within each split. EDA, imputation, scaling, encoding, threshold tuning, and model selection use only train/validation; the test split is scored once at the end (D6, D7, D9).
+- **Application-time features only (allowlist).** Columns recorded after the loan was issued (payments, recoveries, the latest FICO pull, hardship/settlement fields) would leak the outcome and make the model look far better than it could be on new applicants, so only 14 features known when someone applies are used (D3). Lending Club's own `grade`/`sub_grade` are excluded and `int_rate` is tested separately (D4). Geographic fields are excluded for fair-lending reasons (D20).
+- **Leakage-safe splitting.** After row-level cleaning, the full dataset is split **60/20/20 (train/validation/test, stratified) before any exploration or fitting**, and a 300k-row sample is drawn within each split. EDA, imputation, scaling, encoding, threshold tuning, and model selection use only train/validation; the test split is scored once at the end (D6, D7, D9).
 
 ---
 
@@ -90,14 +90,14 @@ Move `accepted_2007_to_2018Q4.csv.gz` to `data\raw\` (it is inside a subfolder o
 
 ## 4. Usage
 
-### 4.1 Rebuild the model (about 5 minutes after download)
+### 4.1 Rebuild the model (about 5-10 minutes after download)
 ```powershell
 python -m src.preprocess      # chunked load -> clean Parquet + reports/data_summary.json
 python -m src.train           # 10 experiments, each logged to MLflow
 python -m src.compare_runs    # mlflow.search_runs() -> ranks runs, applies the selection rule
 python -m src.finalize        # calibration check, single test evaluation, out-of-time check, export
 ```
-`src.finalize` writes `models/credit_risk_model.joblib` and `models/model_metadata.json` (the model is tracked with DVC, D18). All hyperparameters and settings come from **`configs/config.yaml`**; nothing is hardcoded in the training code.
+`src.finalize` writes `models/credit_risk_model.joblib` and `models/model_metadata.json` (the model is tracked with DVC, D18). Every experiment hyperparameter and pipeline setting comes from **`configs/config.yaml`**; none are hardcoded in the training code.
 
 ### 4.2 Run the app
 ```powershell
@@ -129,7 +129,7 @@ Open http://127.0.0.1:5000. The comparison table is also saved to `reports/exper
 ```powershell
 pytest tests/ -v
 ```
-42 test cases (13 preprocessing, 8 model, 21 interface). They use synthetic data and a fake LLM, so they run in seconds without the dataset or an API key. Three extra tests check the real exported model, including **test-split ROC-AUC >= 0.68**; they run when the model exists and are skipped otherwise (D16).
+42 test cases (13 preprocessing, 8 model, 21 interface). They use synthetic data and a fake LLM, so they run in seconds without the dataset or an API key. Three of them check the real exported model, including **test-split ROC-AUC >= 0.68**; they run when the model exists and are skipped on a fresh clone, where the model file isn't present (39 pass, 3 skipped, 0 failures; D16).
 
 ---
 
@@ -151,7 +151,7 @@ flowchart LR
 2. **Merge and convert in code.** Values accumulate across messages, so users can correct details or ask "what if". Monthly income -> annual, monthly debt payments -> DTI, years -> months are calculated in Python, not by the LLM.
 3. **Validate in code.** Missing required fields produce a follow-up question; ambiguous values (e.g. an "annual" income under $10,000) produce a clarifying question; values outside the training range or a term other than 36/60 months produce an explanation and **no prediction**.
 4. **Predict.** The exported scikit-learn pipeline (imputation, scaling, one-hot encoding fit on training data only, plus XGBoost) returns P(default). Per-feature contributions come from XGBoost's `pred_contribs`.
-5. **Explain, grounded.** Code writes every fact: the probability, the comparison with the typical borrower, the factors (each with its typical value), the assumed values, and the caveat. The LLM writes a short summary and one "why" sentence per factor. Code rejects any LLM sentence that contains a number or contradicts the stated direction and substitutes a pre-written domain explanation. Live testing showed the LLM otherwise sometimes contradicted the model, so this makes such errors impossible to display.
+5. **Explain, grounded.** Code writes every fact: the probability, the comparison with the typical borrower, the factors (each with its typical value), the assumed values, and the caveat. The LLM writes a short summary and one "why" sentence per factor. Code rejects any LLM sentence that contains a number or uses wording that contradicts the factor's direction, and substitutes a pre-written domain explanation. Because the probability, comparison, factor list, and directions are always written by code, the LLM cannot change them; live testing showed it otherwise sometimes contradicted the model.
 
 **Training pipeline:** `preprocess.py` (chunked load, cleaning, leakage-safe split) -> `train.py` (10 MLflow runs) -> `compare_runs.py` (`mlflow.search_runs()` + selection rule) -> `finalize.py` (calibration check, test evaluation, out-of-time check, export).
 
@@ -179,7 +179,7 @@ All 10 runs as logged in MLflow (`mlflow ui --backend-store-uri sqlite:///mlflow
 ![MLflow experiment runs](docs/images/mlflow_runs.png)
 
 ### 6.2 Model selection (D22)
-`src/compare_runs.py` applies a written rule: only `full`/`core` feature sets are eligible (the `int_rate` run measures how much Lending Club's own pricing adds and is not a candidate); runs within 0.002 ROC-AUC of the best (about one standard error at 60k validation rows) are treated as tied; ties go to the lowest validation Brier score, because the app reports a probability. The three XGBoost runs were tied, and **`xgb_deep_unweighted_es`** won with a far better Brier score (0.1462 vs. ~0.216).
+`src/compare_runs.py` applies a written rule: only `full`/`core` feature sets are eligible (the `int_rate` run measures how much Lending Club's own pricing adds and is not a candidate); runs within 0.002 ROC-AUC of the best are treated as tied (smaller than the ~0.003 standard error of a single AUC estimate at 60k validation rows); ties go to the lowest validation Brier score, because the app reports a probability. The three XGBoost runs were tied, and **`xgb_deep_unweighted_es`** won with a far better Brier score (0.1462 vs. 0.2158 and 0.2181).
 
 ### 6.3 Final model (test split, scored once)
 
@@ -187,7 +187,7 @@ All 10 runs as logged in MLflow (`mlflow ui --backend-store-uri sqlite:///mlflow
 |---|---|
 | ROC-AUC | **0.6954** |
 | PR-AUC | **0.3565** (base rate 0.199) |
-| F1 (default class) at threshold 0.204 | **0.4138** |
+| F1 (default class) at threshold 0.204 | **0.4138** (precision 0.311, recall 0.619) |
 | Brier score | **0.1466** (vs. 0.1593 for always predicting the base rate) |
 | Expected calibration error | **0.0043** (no calibrator needed) |
 | Out-of-time check (2012-2014 -> 2015, 36-month loans) | ROC-AUC 0.6608 in time vs. **0.6600** out of time |
@@ -195,11 +195,11 @@ All 10 runs as logged in MLflow (`mlflow ui --backend-store-uri sqlite:///mlflow
 Full details: `reports/final_model_metrics.json`, `reports/figures/07_final_model_test.png`.
 
 ### 6.4 Findings
-- **~0.70 ROC-AUC is the realistic ceiling for application-time features.** It matches the EDA learning curve (0.6988 at 180k training rows vs. 0.7023 with all 793k) and the forecast made before training (D3). No single feature exceeds 0.60 AUC on its own except Lending Club's `int_rate` (0.684), consistent with no leakage.
+- **About 0.70 ROC-AUC is what these application-time features support.** It matches the EDA learning curve (0.6988 at 180k training rows vs. 0.7023 with all 793k) and the forecast made before training (D3). No single feature exceeds 0.60 AUC on its own except Lending Club's `int_rate` (0.684), consistent with no leakage.
 - **Class weighting did not help ranking.** Weighted vs. unweighted XGBoost: 0.6968 vs. 0.6967 ROC-AUC, but weighting inflated predicted probabilities (Brier 0.2158 vs. 0.1462; ECE ~0.25 vs. 0.004). Threshold tuning handles the imbalance instead (D8).
 - **Lending Club's interest rate adds +0.015 AUC**, because it encodes the output of Lending Club's own credit model (D4).
 - **Simplicity costs 0.013 AUC.** The 6 required inputs alone reach 0.6837, which is why the app invites users to add optional details.
-- **The model is stable over time** (0.0008 AUC drop on a later year), and **maturity bias is visible** in the data: 2018 loans that had already finished show a 15.2% default rate vs. 23.2% for 2016, because recent completed loans skew toward early payoffs (D5).
+- **The model is stable over time** (0.0008 AUC drop on a later year), and **maturity bias is visible** in the data: 2018 loans that had already finished show a 15.2% default rate vs. 23.2% for 2016, consistent with recent completed loans skewing toward early payoffs (D5).
 - Model families ranked XGBoost > MLP > random forest > logistic regression, with modest gaps.
 
 EDA and figures: [`notebooks/exploration.ipynb`](notebooks/exploration.ipynb), `reports/figures/`.
@@ -216,7 +216,7 @@ EDA and figures: [`notebooks/exploration.ipynb`](notebooks/exploration.ipynb), `
 
 **What was challenging.**
 - Lending Club's 151 columns include many post-origination fields that look harmless.
-- Reproducibility details: pinned packages still broke through unpinned dependencies (DVC with newer `pathspec`, MLflow with SQLAlchemy 2.1), the Linux XGBoost wheel pulled a 336 MB GPU library into Docker, and Windows line endings in `.env` would have corrupted the API key inside Docker. Each was pinned, worked around, and documented.
+- Reproducibility details: pinned packages still broke through unpinned dependencies (DVC with newer `pathspec`, MLflow with SQLAlchemy 2.1), the Linux XGBoost wheel pulled a 336 MB GPU library into Docker, and a `.env` saved with Windows line endings can add a hidden `\r` to the API key inside Docker. Each was pinned, worked around, and documented.
 - The LLM provider retired the course-default model (Llama 3.3 70B), and its replacement reasons by default, which had to be disabled for parseable output.
 - Explaining tree-model contributions honestly: an above-typical credit score can still add risk through interactions with other features, so those cases get a neutral explanation instead of a misleading textbook one.
 
@@ -235,7 +235,7 @@ EDA and figures: [`notebooks/exploration.ipynb`](notebooks/exploration.ipynb), `
 credit-risk-llm-assistant/
 ├── README.md
 ├── requirements.txt            # pinned: pipeline, app, tests (CPU-only XGBoost on Linux)
-├── requirements-dev.txt        # + DVC, Kaggle CLI, Jupyter, plotting
+├── requirements-dev.txt        # + DVC, Kaggle CLI, Jupyter, seaborn
 ├── Dockerfile / .dockerignore
 ├── .env.example                # template for the API key (.env is git-ignored)
 ├── pytest.ini

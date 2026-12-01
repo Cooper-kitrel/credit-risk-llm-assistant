@@ -133,35 +133,35 @@ experiments:
     model: xgboost
     feature_set: full
     params: {max_depth: 4, learning_rate: 0.1, n_estimators: 300, subsample: 0.8,
-             colsample_bytree: 0.8, scale_pos_weight: auto, tree_method: hist, n_jobs: -1}
+             colsample_bytree: 0.8, scale_pos_weight: auto, tree_method: hist, eval_metric: auc, n_jobs: -1}
 
   - name: xgb_deep_weighted_es
     model: xgboost
     feature_set: full
     params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
              subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: auto,
-             tree_method: hist, n_jobs: -1}
+             tree_method: hist, eval_metric: auc, n_jobs: -1}
 
   - name: xgb_deep_unweighted_es
     model: xgboost
     feature_set: full
     params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
              subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: 1,
-             tree_method: hist, n_jobs: -1}
+             tree_method: hist, eval_metric: auc, n_jobs: -1}
 
   - name: xgb_deep_weighted_es_int_rate
     model: xgboost
     feature_set: full_plus_int_rate
     params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
              subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: auto,
-             tree_method: hist, n_jobs: -1}
+             tree_method: hist, eval_metric: auc, n_jobs: -1}
 
   - name: xgb_deep_weighted_es_core
     model: xgboost
     feature_set: core
     params: {max_depth: 6, learning_rate: 0.05, n_estimators: 1000, early_stopping_rounds: 50,
              subsample: 0.8, colsample_bytree: 0.8, scale_pos_weight: auto,
-             tree_method: hist, n_jobs: -1}
+             tree_method: hist, eval_metric: auc, n_jobs: -1}
 
   - name: mlp_64_32
     model: mlp
@@ -181,7 +181,7 @@ llm:
 # ------------------------------------------------------------
 selection:
   eligible_feature_sets: [full, core]   # int_rate run is a measurement, not a candidate (D4)
-  auc_tie_tolerance: 0.002              # ~1 standard error of AUC at 60k validation rows
+  auc_tie_tolerance: 0.002              # below 1 standard error of AUC at 60k validation rows (~0.003)
   tie_breaker: val_brier                # lower is better; the app reports a probability
 
 reports:

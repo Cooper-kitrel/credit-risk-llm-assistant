@@ -110,7 +110,6 @@ def make_model(spec: dict, y_train: pd.Series, seed: int):
         if params.get("scale_pos_weight") == "auto":
             # computed on the TRAINING split only (D8)
             params["scale_pos_weight"] = round(float((y_train == 0).sum() / (y_train == 1).sum()), 4)
-        params.setdefault("eval_metric", "auc")
         return XGBClassifier(random_state=seed, **params), params
     if kind == "mlp":
         params["hidden_layer_sizes"] = tuple(params["hidden_layer_sizes"])
