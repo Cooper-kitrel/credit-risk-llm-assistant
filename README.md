@@ -174,6 +174,10 @@ flowchart LR
 | logreg_strong_l2_balanced | Logistic regression | full | 0.6891 | 0.3525 | 0.4112 | 0.2226 | 0.6884 |
 | xgb_deep_weighted_es_core | XGBoost | core (6 required) | 0.6837 | 0.3475 | 0.4054 | 0.2228 | 0.6768 |
 
+All 10 runs as logged in MLflow (`mlflow ui --backend-store-uri sqlite:///mlflow.db`):
+
+![MLflow experiment runs](docs/images/mlflow_runs.png)
+
 ### 6.2 Model selection (D22)
 `src/compare_runs.py` applies a written rule: only `full`/`core` feature sets are eligible (the `int_rate` run measures how much Lending Club's own pricing adds and is not a candidate); runs within 0.002 ROC-AUC of the best (about one standard error at 60k validation rows) are treated as tied; ties go to the lowest validation Brier score, because the app reports a probability. The three XGBoost runs were tied, and **`xgb_deep_unweighted_es`** won with a far better Brier score (0.1462 vs. ~0.216).
 
