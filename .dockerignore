@@ -1,11 +1,20 @@
+# secrets: the API key is passed at run time with --env-file
 .env
+ 
+# environments and tooling (.dvc/ holds a cache with copies of the data and model)
 .venv/
 .git/
+.dvc/
+.pytest_cache/
+__pycache__/
+*.pyc
+ 
+# data, experiment tracking, and material the app doesn't need at run time
 data/
 mlruns/
 mlartifacts/
 mlflow.db
 notebooks/
-__pycache__/
-.pytest_cache/
-*.pyc
+reports/
+docs/
+tests/

@@ -105,15 +105,17 @@ def get_llm_client():
     from openai import OpenAI
 
     load_dotenv()  # loads .env if present; never overrides variables already set
-    api_key = os.getenv("NEBIUS_API_KEY")
+    # .strip(): `docker run --env-file` keeps Windows CRLF line endings, which would add "\r" to the key
+    api_key = (os.getenv("NEBIUS_API_KEY") or "").strip()
     if not api_key or api_key == "your_key_here":
         raise RuntimeError("NEBIUS_API_KEY is not set. Copy .env.example to .env and add your Nebius key.")
-    return OpenAI(api_key=api_key, base_url=os.getenv("NEBIUS_BASE_URL", DEFAULT_BASE_URL))
+    base_url = (os.getenv("NEBIUS_BASE_URL") or DEFAULT_BASE_URL).strip()
+    return OpenAI(api_key=api_key, base_url=base_url)
 
 
 def llm_model_name() -> str:
     load_dotenv()
-    name = os.getenv("LLM_MODEL")
+    name = (os.getenv("LLM_MODEL") or "").strip()
     if not name:
         raise RuntimeError("LLM_MODEL is not set. See .env.example.")
     return name
