@@ -6,6 +6,14 @@ never used to choose anything.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")  # render to files; no display needed (works in Docker / CI)
+import matplotlib.pyplot as plt
+import numpy as np
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -19,15 +27,6 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
-import numpy as np
-import matplotlib.pyplot as plt
-
-from pathlib import Path
-
-import matplotlib
-
-# render to files; no display needed (works in Docker / CI)
-matplotlib.use("Agg")
 
 BLUE, ORANGE, INK, INK_2, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e6e6e6"
 
@@ -54,8 +53,7 @@ def expected_calibration_error(y_true, proba, n_bins: int = 10) -> float:
     """
     y_true, proba = np.asarray(y_true), np.asarray(proba)
     edges = np.unique(np.quantile(proba, np.linspace(0, 1, n_bins + 1)))
-    bins = np.clip(np.searchsorted(
-        edges, proba, side="right") - 1, 0, len(edges) - 2)
+    bins = np.clip(np.searchsorted(edges, proba, side="right") - 1, 0, len(edges) - 2)
     ece = 0.0
     for b in np.unique(bins):
         mask = bins == b
@@ -113,8 +111,7 @@ def save_evaluation_plots(y_true, proba, threshold: float, title: str, path: str
     pred = proba >= threshold
     ax.plot(recall_score(y_true, pred), precision_score(y_true, pred, zero_division=0),
             "o", color=ORANGE, markersize=8)
-    ax.set_title(
-        f"Precision-recall (AP {average_precision_score(y_true, proba):.3f})")
+    ax.set_title(f"Precision-recall (AP {average_precision_score(y_true, proba):.3f})")
     ax.set_xlabel("Recall (defaults caught)")
     ax.set_ylabel("Precision")
     ax.annotate(f"threshold {threshold:.2f}", (recall_score(y_true, pred),
@@ -123,16 +120,13 @@ def save_evaluation_plots(y_true, proba, threshold: float, title: str, path: str
 
     ax = axes[2]
     edges = np.unique(np.quantile(proba, np.linspace(0, 1, 11)))
-    bins = np.clip(np.searchsorted(
-        edges, proba, side="right") - 1, 0, len(edges) - 2)
+    bins = np.clip(np.searchsorted(edges, proba, side="right") - 1, 0, len(edges) - 2)
     pred_mean = [proba[bins == b].mean() for b in np.unique(bins)]
     obs_mean = [y_true[bins == b].mean() for b in np.unique(bins)]
     lim = max(max(pred_mean), max(obs_mean)) * 1.1
     ax.plot([0, lim], [0, lim], color=INK_2, linewidth=1, linestyle="--")
-    ax.plot(pred_mean, obs_mean, color=BLUE,
-            linewidth=2, marker="o", markersize=6)
-    ax.set_title(
-        f"Calibration (ECE {expected_calibration_error(y_true, proba):.3f})")
+    ax.plot(pred_mean, obs_mean, color=BLUE, linewidth=2, marker="o", markersize=6)
+    ax.set_title(f"Calibration (ECE {expected_calibration_error(y_true, proba):.3f})")
     ax.set_xlabel("Mean predicted probability of default")
     ax.set_ylabel("Observed default rate")
 
