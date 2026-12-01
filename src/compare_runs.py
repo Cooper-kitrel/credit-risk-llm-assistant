@@ -9,7 +9,7 @@ rule from configs/config.yaml (D22), and writes:
 
 Selection rule (validation metrics only; test metrics are shown for reference):
   1. Only runs whose feature set is in selection.eligible_feature_sets.
-  2. Rank by validation ROC-AUC.
+  2. Rank by evaluation.selection_metric (validation ROC-AUC).
   3. Runs within selection.auc_tie_tolerance of the best are treated as tied.
   4. Ties are broken by the lowest selection.tie_breaker (validation Brier score).
 """
@@ -48,10 +48,11 @@ REPORT_COLUMNS = {
 def fetch_runs(cfg: dict) -> pd.DataFrame:
     """All experiment runs, newest run per name, sorted by validation ROC-AUC."""
     mlflow.set_tracking_uri(tracking_uri(cfg))
+    metric = cfg["evaluation"]["selection_metric"]  # e.g. val_roc_auc
     runs = mlflow.search_runs(
         experiment_names=[cfg["mlflow"]["experiment_name"]],
         filter_string="tags.stage = 'experiment' and attributes.status = 'FINISHED'",
-        order_by=["metrics.val_roc_auc DESC"],
+        order_by=[f"metrics.{metric} DESC"],
     )
     if runs.empty:
         raise SystemExit("No finished experiment runs found. Run `python -m src.train` first.")
@@ -59,19 +60,20 @@ def fetch_runs(cfg: dict) -> pd.DataFrame:
     runs = (runs.sort_values("start_time", ascending=False)
                 .drop_duplicates(subset="tags.mlflow.runName", keep="first"))
     table = runs[list(REPORT_COLUMNS)].rename(columns=REPORT_COLUMNS)
-    return table.sort_values("val_roc_auc", ascending=False).reset_index(drop=True)
+    return table.sort_values(metric, ascending=False).reset_index(drop=True)
 
 
 def select_best(table: pd.DataFrame, cfg: dict) -> dict:
     """Apply the D22 selection rule and return the winner plus the reasoning."""
     scfg = cfg["selection"]
+    metric = cfg["evaluation"]["selection_metric"]
     eligible = table[table["feature_set"].isin(scfg["eligible_feature_sets"])]
     if eligible.empty:
         raise SystemExit(f"No runs use an eligible feature set {scfg['eligible_feature_sets']}.")
 
-    best_auc = eligible["val_roc_auc"].max()
-    tied = eligible[eligible["val_roc_auc"] >= best_auc - scfg["auc_tie_tolerance"]]
-    winner = tied.sort_values([scfg["tie_breaker"], "val_roc_auc"], ascending=[True, False]).iloc[0]
+    best_auc = eligible[metric].max()
+    tied = eligible[eligible[metric] >= best_auc - scfg["auc_tie_tolerance"]]
+    winner = tied.sort_values([scfg["tie_breaker"], metric], ascending=[True, False]).iloc[0]
 
     excluded = table[~table["feature_set"].isin(scfg["eligible_feature_sets"])]
     return {

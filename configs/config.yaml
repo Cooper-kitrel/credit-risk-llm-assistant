@@ -50,7 +50,7 @@ target:
 cleaning:
   # Row-level sanity rules. Out-of-range values become NaN and are imputed
   # later inside the train-fitted pipeline, so no rows are dropped for them.
-  dti_valid_range: [0, 100]          # percent; negatives are data errors, >100 treated as errors (confirm in EDA)
+  dti_valid_range: [0, 100]          # percent; outside this is a data error (EDA: affects 1 training row)
   annual_inc_min_valid: 1            # zero or negative income -> NaN
   home_ownership_other: [ANY, NONE, OTHER]
 
@@ -90,11 +90,11 @@ features:
                          credit_history_years, purpose, home_ownership, int_rate]
 
 sampling:
-  sample_size: 300000          # stratified sample before splitting (D9); confirmed by learning curve
+  sample_size: 300000          # total rows sampled within the splits, after splitting (D6, D9); learning curve
 
 split:                         # stratified 60/20/20 (D6)
-  test_size: 0.20              # fraction of the sampled data
-  val_size: 0.20               # fraction of the sampled data
+  test_size: 0.20              # fraction of the full clean dataset (and of sample_size)
+  val_size: 0.20               # fraction of the full clean dataset (and of sample_size)
 
 evaluation:
   selection_metric: val_roc_auc     # model choice uses validation only (D7)
