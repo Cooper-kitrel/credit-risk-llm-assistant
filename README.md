@@ -6,7 +6,7 @@ An end-to-end ML application that estimates **the probability a personal loan wi
 >
 > **→ 90% chance of repayment (10% chance of default), lower than average risk.** The typical borrower in the training data had a 20% chance of default. Lowering the risk: a 36-month term, the credit card payoff purpose, and a debt-to-income ratio of 16.6%…
 
-**Demo:** _[https://youtu.be/iGJp32o4otM]_
+**Demo:** [Watch the demo video](https://youtu.be/iGJp32o4otM)
 
 ---
 
@@ -50,7 +50,7 @@ This project uses a dataset that is **not** on the course's suggested list:
 Key data decisions:
 - **Only completed loans.** `Current`, `Late`, and `In Grace Period` loans have no known outcome and are dropped (D1).
 - **Application-time features only (allowlist).** Columns recorded after the loan was issued (payments, recoveries, the latest FICO pull, hardship/settlement fields) would leak the outcome and make the model look far better than it could be on new applicants, so only 14 features known when someone applies are used (D3). Lending Club's own `grade`/`sub_grade` are excluded and `int_rate` is tested separately (D4). Geographic fields are excluded for fair-lending reasons (D20).
-- **Leakage-safe splitting.** After row-level cleaning, the full dataset is split **60/20/20 (train/validation/test, stratified) before any exploration or fitting**, and a 300k-row sample is drawn within each split. EDA, imputation, scaling, encoding, threshold tuning, and model selection use only train/validation; the test split is scored once at the end (D6, D7, D9).
+- **Leakage-safe splitting.** After row-level cleaning, the full dataset is split **60/20/20 (train/validation/test, stratified) before any exploration or fitting**, and a 300k-row sample (180k train / 60k validation / 60k test) is drawn across the splits. EDA, imputation, scaling, encoding, threshold tuning, and model selection use only train/validation; the test split is scored once at the end (D6, D7, D9).
 
 ---
 
@@ -229,6 +229,7 @@ EDA and figures: [`notebooks/exploration.ipynb`](notebooks/exploration.ipynb), `
 - Do a fairness audit across groups where the data allows it, and add data-drift monitoring (for example with Evidently) if the app were deployed.
 - Set up GitHub Actions to run `pytest` and a Docker build on every push.
 - Add overall explanations (SHAP summary plots) to the app, and deploy it publicly with rate limiting.
+
 ---
 
 ## 8. Repository structure
