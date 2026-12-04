@@ -6,7 +6,7 @@ An end-to-end ML application that estimates **the probability a personal loan wi
 >
 > **→ 90% chance of repayment (10% chance of default), lower than average risk.** The typical borrower in the training data had a 20% chance of default. Lowering the risk: a 36-month term, the credit card payoff purpose, and a debt-to-income ratio of 16.6%…
 
-**Demo:** _[link to demo recording]_
+**Demo:** _[https://youtu.be/iGJp32o4otM]_
 
 ---
 
@@ -209,24 +209,26 @@ EDA and figures: [`notebooks/exploration.ipynb`](notebooks/exploration.ipynb), `
 ## 7. Reflection
 
 **What I learned.**
-- Leakage prevention is mostly about *process*: an allowlist of application-time features, splitting before exploring, fitting every learned transform on train only, and touching the test set once. A suspiciously high score is the first thing to question.
-- Model selection should follow a rule written down before looking at the results. "Highest AUC" would have chosen a model that depends on Lending Club's own pricing and has badly inflated probabilities.
-- Calibration matters as much as ranking when a probability is shown to a person.
-- An LLM interface needs guardrails in code, not just in prompts. Live testing showed the LLM calling a lower-than-average risk "higher", inventing statistics, and explaining factors in the wrong direction. Moving every fact into code and verifying the LLM's sentences fixed this while keeping the LLM's role of explaining in context.
+- Preventing leakage turned out to be more about process than about any one line of code. I kept a list of only the features a lender would know on the application date, split the data before I looked at it, fit every learned step on the training set only, and scored the test set exactly once. I also learned to be suspicious of a score that looks too good. Lending Club's data has a lot of columns that quietly give away the answer.
+- I wrote down how I would pick the final model before I looked at the results, and I'm glad I did. If I had just taken the highest AUC, I would have ended up with a model that leans on Lending Club's own interest rate and gives badly inflated probabilities.
+- Coming from finance, I knew a risk number only means something if it's honest. In this project that became calibration: when a person sees "20% chance of default", about 20% of loans like theirs should actually default. For an app that shows people a probability, that matters as much as ranking loans in the right order.
+- An LLM needs guardrails in code, not just in the prompt. When I tested the app live, the LLM called a lower-than-average risk "higher", made up statistics, and explained some factors backwards. Rewriting the prompt wasn't enough. What fixed it was moving every fact into code and checking each sentence the LLM writes before it reaches the user, while still letting the LLM do what it's good at: explaining in plain English.
+- I finally understand how the MLOps pieces fit together. Git tracks the code, DVC tracks the large data and model files that don't belong in Git, and MLflow records every experiment so I can compare runs and pick a winner with code instead of by memory. Learning this the hard way helped too. Early on, I forgot to save my `.gitignore` and Git suddenly wanted to track over 37,000 files.
+- Docker made a lot more sense once I had to use it. I learned how an image packages the app with its exact dependencies, how the container gets the API key from `.env` at run time without the key ever being baked into the image, and why something that works on my machine can still break inside a container.
+- I learned to build an interface with Streamlit, which I hadn't used before. Turning a Python script into a chat app with a sidebar, result tiles and memory between messages was much quicker than I expected. Figuring out that Streamlit reruns the whole script after every click is what made `session_state` and caching click for me.
 
 **What was challenging.**
-- Lending Club's 151 columns include many post-origination fields that look harmless.
-- Reproducibility details: pinned packages still broke through unpinned dependencies (DVC with newer `pathspec`, MLflow with SQLAlchemy 2.1), the Linux XGBoost wheel pulled a 336 MB GPU library into Docker, and a `.env` saved with Windows line endings can add a hidden `\r` to the API key inside Docker. Each was pinned, worked around, and documented.
-- The LLM provider retired the course-default model (Llama 3.3 70B), and its replacement reasons by default, which had to be disabled for parseable output.
-- Explaining tree-model contributions honestly: an above-typical credit score can still add risk through interactions with other features, so those cases get a neutral explanation instead of a misleading textbook one.
+- Lending Club has 151 columns, and many of them describe what happened after the loan was approved. They look harmless but would leak the outcome, so I had to go through them carefully.
+- Getting the setup to be reproducible took longer than I expected. Even with pinned packages, things broke through dependencies I hadn't pinned: DVC failed with a newer `pathspec`, and MLflow broke with SQLAlchemy 2.1. On Linux, the XGBoost package pulled a 336 MB GPU library into the Docker build. A `.env` file saved on Windows also added a hidden `\r` to my API key inside Docker, which gave me a 401 error that took a while to track down. I pinned, worked around and documented each one.
+- The LLM provider retired the course's default model (Llama 3.3 70B) partway through. The replacement "thinks out loud" by default, so I had to turn that off to get clean output my code could parse.
+- Explaining the model honestly was harder than I thought. XGBoost looks at features together, so sometimes an above-average credit score still adds a little risk. Instead of letting the app give a textbook explanation that would be wrong, those cases get a neutral, accurate sentence.
 
 **What I would improve with more time.**
-- Hyperparameter search (e.g. Optuna) and training on the full 793k rows (+0.0035 AUC on the learning curve).
-- Out-of-time validation as the primary evaluation, with a fix for maturity bias (e.g. a fixed outcome window per loan).
-- A fairness audit across groups where data allows, and monitoring for data drift (e.g. Evidently) once deployed.
-- CI with GitHub Actions running `pytest` and a Docker build on every push.
-- Global explanations (SHAP summary plots) in the app, and a public deployment with rate limiting.
-
+- Run a proper hyperparameter search (for example with Optuna) and train on all 793k training rows. The learning curve suggests that's worth about +0.0035 AUC.
+- Make out-of-time validation the main evaluation, and fix the maturity bias by giving every loan the same fixed window to show its outcome.
+- Do a fairness audit across groups where the data allows it, and add data-drift monitoring (for example with Evidently) if the app were deployed.
+- Set up GitHub Actions to run `pytest` and a Docker build on every push.
+- Add overall explanations (SHAP summary plots) to the app, and deploy it publicly with rate limiting.
 ---
 
 ## 8. Repository structure
